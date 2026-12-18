@@ -14,6 +14,8 @@ main() {
   [[ $REF =~ ^[A-Za-z0-9._/-]+$ ]] || fail "bad ref"
   # addresses/networks only; no "*" (that would accept the key from any address)
   [[ $HA_IP =~ ^[0-9A-Fa-f.:/,]+$ ]] || fail "bad Home Assistant address: $HA_IP"
+  # nor a network that matches every address (0.0.0.0/0, ::/0) or an empty prefix
+  if [[ ,$HA_IP, =~ /0*, ]]; then fail "bad Home Assistant address: $HA_IP"; fi
   [[ $KEY =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [A-Za-z0-9@._-]+)?$ ]] || fail "bad public key"
   [[ -z $SHA || $SHA =~ ^[0-9a-f]{64}$ ]] || fail "bad agent checksum"
 

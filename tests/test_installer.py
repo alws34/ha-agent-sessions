@@ -60,6 +60,7 @@ def test_installs_the_agent_and_one_restricted_key_line(run):
 
 
 @pytest.mark.parametrize("change", [{"installer_sha": "0" * 64}, {"agent_sha": "0" * 64}, {"ip": "*"},
+                                    {"ip": "0.0.0.0/0"}, {"ip": "192.0.2.2,::/0"},
                                     {"ip": '1.2.3.4",command="/bin/sh'}, {"url": "file:///nonexistent"}])
 def test_refuses_and_changes_nothing(run, change):
     res = run(**change)

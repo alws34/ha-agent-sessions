@@ -10,7 +10,7 @@ Home Assistant holds a key that can only run one small agent, and the agent deci
 |---|---|---|
 | HA's SSH private key (one per server) | Config entry in `/config/.storage/core.config_entries` (unencrypted, like every integration's credentials) | Whoever has it can do what an HA admin can do from the card, from HA's address |
 | The server account sessions run as | Each server | Sessions run as that user, with its files, tokens and logged-in Claude / OpenAI accounts |
-| Session transcripts and titles | `~/.claude/projects`, Codex databases, `~/.cache/agent-sessions/titles.json`; copied through HA when a session moves | Prompts, tool output, anything secret pasted into a session |
+| Session transcripts and titles | `~/.claude/projects`, Codex databases, `~/.cache/agent-sessions/sessions.json`; copied through HA when a session moves | Prompts, tool output, anything secret pasted into a session |
 | The pinned host key | Config entry | Stops HA talking to an impostor server |
 | The release (tag, installer, agent) | GitHub | What every server runs |
 
