@@ -28,8 +28,8 @@ def b64(obj):
     return base64.b64encode(json.dumps(obj).encode()).decode()
 
 
-def transcript(home, sid, lines):
-    p = home / ".claude" / "projects" / "-code" / f"{sid}.jsonl"
+def transcript(home, sid, lines, project="-code"):
+    p = home / ".claude" / "projects" / project / f"{sid}.jsonl"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("\n".join(json.dumps(x, separators=(",", ":")) for x in lines) + "\n")
     return p
@@ -141,7 +141,7 @@ def test_resume_refuses_folders_outside_home(agent, monkeypatch):
     monkeypatch.setattr(agent, "which", lambda t: "/usr/bin/" + t)
     monkeypatch.setattr(agent, "running", lambda cache=None: [])
     monkeypatch.setattr(agent, "resuming", lambda s: False)
-    monkeypatch.setattr(agent, "claude_recent", lambda cache: [{"session_id": sid, "cwd": "/tmp", "title": "t"}])
+    claude_session(agent.HOME, sid, cwd="/tmp")
     monkeypatch.setattr(agent, "launch", lambda *a: pytest.fail("launched outside home"))
     res = agent.main("resume " + b64({"tool": "claude", "session_id": sid, "trust": True}))
     assert "inside" in res["error"]
@@ -179,7 +179,7 @@ def claude_session(home, sid=SID, cwd=None, project="-code"):
     return transcript(home, sid, [
         {"type": "user", "cwd": cwd or str(home), "sessionId": sid,
          "message": {"role": "user", "content": "fix the login bug"}},
-        {"type": "ai-title", "aiTitle": "Fix login bug", "sessionId": sid}])
+        {"type": "ai-title", "aiTitle": "Fix login bug", "sessionId": sid}], project)
 
 
 def no_running(agent, monkeypatch):
@@ -365,3 +365,55 @@ def test_title_cache_is_private(agent, tmp_path):
         os.umask(0o022)
     assert agent.CACHE.stat().st_mode & 0o777 == 0o600 and agent.CACHE.parent.stat().st_mode & 0o777 == 0o700
     assert json.loads(agent.CACHE.read_text()) == {"x": [1, 2, "first prompt", "/code"]}
+
+
+def test_headless_runs_are_not_listed(agent, tmp_path):
+    """claude -p and Agent SDK runs (automation) aren't offered in Recent or the picker, unless resumed by hand."""
+    sdk, later = "d" * 8 + "-1111-1111-1111-" + "1" * 12, "e" * 8 + "-1111-1111-1111-" + "1" * 12
+    transcript(tmp_path, sdk, [
+        {"type": "user", "cwd": "/code", "entrypoint": "sdk-cli", "message": {"role": "user", "content": "run df"}}])
+    transcript(tmp_path, later, [
+        {"type": "user", "cwd": "/code", "entrypoint": "sdk-cli", "message": {"role": "user", "content": "start"}},
+        {"type": "user", "cwd": "/code", "entrypoint": "cli", "message": {"role": "user", "content": "go on"}}])
+    claude_session(tmp_path, cwd="/code")
+    assert {s["session_id"] for s in agent.claude_recent({})} == {later, SID}
+
+
+def test_copied_session_resumes_in_the_folder_it_is_filed_under(agent, tmp_path, monkeypatch):
+    """A session copied from a server with another home names that server's folder (/home/other/code). Claude Code only
+    finds the transcript from the folder it is filed under here (~/code), so that is where it resumes, before and after
+    it has run here once (then it names this server's folder too)."""
+    (tmp_path / "code").mkdir()
+    slug = agent.project_slug(str(tmp_path / "code"))
+    claude_session(tmp_path, cwd="/home/other/code", project=slug)
+    monkeypatch.setattr(agent, "which", lambda t: "/usr/bin/" + t)
+    no_running(agent, monkeypatch)
+    monkeypatch.setattr(agent, "resuming", lambda s: False)
+    seen = []
+    monkeypatch.setattr(agent, "launch", lambda *a: seen.append(a) or {"ok": True})
+    assert agent.main("resume " + b64({"tool": "claude", "session_id": SID})) == {"ok": True}
+    assert seen[-1][2] == str(tmp_path / "code")
+    assert [s["cwd"] for s in agent.claude_recent({})] == [str(tmp_path / "code")]
+    with (agent.HOME / ".claude" / "projects" / slug / f"{SID}.jsonl").open("a") as f:
+        f.write(json.dumps({"type": "user", "cwd": str(tmp_path / "code"), "sessionId": SID}) + "\n")
+    assert [s["cwd"] for s in agent.claude_recent({})] == [str(tmp_path / "code")]
+
+
+def test_resume_finds_sessions_the_lists_dont_show(agent, tmp_path, monkeypatch):
+    """The picker can list more sessions than Recent; resume finds any transcript on the server."""
+    claude_session(tmp_path)
+    monkeypatch.setattr(agent, "which", lambda t: "/usr/bin/" + t)
+    no_running(agent, monkeypatch)
+    monkeypatch.setattr(agent, "resuming", lambda s: False)
+    monkeypatch.setattr(agent, "claude_recent", lambda *a, **k: [])
+    seen = []
+    monkeypatch.setattr(agent, "launch", lambda *a: seen.append(a) or {"ok": True})
+    assert agent.main("resume " + b64({"tool": "claude", "session_id": SID})) == {"ok": True}
+    assert seen[-1][2] == str(tmp_path) and seen[-1][4] == "Fix login bug"
+
+
+def test_old_title_cache_is_removed(agent, tmp_path):
+    agent.OLD_CACHE.parent.mkdir(parents=True)
+    agent.OLD_CACHE.write_text('{"x": [1, 2, "first prompt", "/code"]}')
+    agent.save_cache({}, {})
+    assert not agent.OLD_CACHE.exists()

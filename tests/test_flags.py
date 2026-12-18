@@ -18,7 +18,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.agent_sessions import flag_list
-from custom_components.agent_sessions.const import DEFAULT_VALUES, DOMAIN, EFFORTS, FLAGS
+from custom_components.agent_sessions.const import AGENT_VERSION, DEFAULT_VALUES, DOMAIN, EFFORTS, FLAGS
 
 ROOT = Path(__file__).parent.parent
 SCRIPT = ROOT / "agent" / "agent-sessions"
@@ -94,7 +94,8 @@ def agent(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "which", lambda t: "/usr/bin/" + t)  # CI has neither tool
     monkeypatch.setattr(mod, "running", lambda cache=None: [])
     monkeypatch.setattr(mod, "resuming", lambda s: False)
-    monkeypatch.setattr(mod, "claude_recent", lambda cache: [{"session_id": SID, "cwd": str(tmp_path), "title": "t"}])
+    monkeypatch.setattr(mod, "transcript", lambda sid: tmp_path / f"{sid}.jsonl" if sid == SID else None)
+    monkeypatch.setattr(mod, "claude_meta", lambda path, cache: ("t", str(tmp_path)))
     monkeypatch.setattr(mod, "codex_rows", lambda where="", params=(): [{"id": SID, "cwd": str(tmp_path), "title": "t"}])
     seen = {}
     monkeypatch.setattr(mod, "screens", lambda: [("1", seen["name"])] if seen else [])
@@ -274,7 +275,8 @@ def test_form_value_is_what_the_card_starts_with():
         assert ids["model"] is False and ids["effort"] is True
 
 
-LISTING = {"agent": "5", "home": "/home/dev", "allowed": {"claude": [], "codex": []}, "running": [], "recent": []}
+LISTING = {"agent": AGENT_VERSION, "home": "/home/dev", "allowed": {"claude": [], "codex": []}, "running": [],
+           "recent": []}
 ENTRY = {"name": "Workstation", "host": "192.0.2.20", "port": 22, "username": "dev", "ha_address": "192.0.2.2",
          "private_key": "x", "host_key": "ssh-ed25519 AAAA", "tools": ["claude", "codex"]}
 

@@ -23,9 +23,10 @@ try:
 except ImportError:
     tomllib = None
 
-VERSION = "5"  # the HA integration warns when a server runs an older agent (const.AGENT_VERSION)
+VERSION = "6"  # the HA integration warns when a server runs an older agent (const.AGENT_VERSION)
 HOME = Path.home()
-CACHE = HOME / ".cache" / "agent-sessions" / "titles.json"
+CACHE = HOME / ".cache" / "agent-sessions" / "sessions.json"
+OLD_CACHE = CACHE.with_name("titles.json")  # agents before 6 (other meaning): removed on the next save
 PREFIX = "agent-"  # screen names this agent creates
 TOOLS = ("claude", "codex")
 SESSION_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -162,23 +163,51 @@ def _read_ends(path, size):
         return head, f.read().decode(errors="replace")
 
 
+def _jstr(raw):
+    """A JSON string body found by a regex (the file's ends may cut through an escape)."""
+    try:
+        return json.loads(f'"{raw}"')
+    except ValueError:
+        return None
+
+
+def project_slug(cwd):
+    """The folder name Claude Code files a cwd's transcripts under (~/.claude/projects/<slug>)."""
+    return re.sub(r"[^A-Za-z0-9]", "-", cwd)
+
+
+def filed_cwd(cwds, slug):
+    """Of the folders a transcript names (oldest first), the one Claude Code files it under (slug). A session copied
+    here from another server and not run here yet names only that server's folder: the same place under this home
+    (Home Assistant copies /home/a/code to ~/code). Else the first folder named."""
+    found = next((c for c in reversed(cwds) if project_slug(c) == slug), None)
+    if found or not cwds:
+        return found
+    parts = Path(cwds[0]).parts[1:]
+    here = (str(HOME.joinpath(*parts[i:])) for i in range(len(parts) + 1))
+    return next((c for c in here if project_slug(c) == slug), cwds[0])
+
+
 def claude_meta(path, cache):
-    """(title, cwd) of a Claude transcript, or (None, None) for an empty session. Cached by mtime and size."""
+    """(title, cwd) of a Claude transcript. title is None for a session the lists skip: one never prompted (hooks only)
+    or a headless run (claude -p or the Agent SDK, whose last run's entrypoint is "sdk-..."). Cached by mtime and size.
+    cwd is the folder Claude Code files the transcript under: a session moved here from a server with another home
+    starts with that server's folder, and Claude Code only finds a transcript from the folder it is filed under."""
     st = path.stat()
     key, sig = str(path), [st.st_mtime, st.st_size]
     if key in cache and cache[key][:2] == sig:
         return cache[key][2], cache[key][3]
     head, tail = _read_ends(path, st.st_size)
-    cwd = re.search(r'"cwd":"((?:[^"\\]|\\.)*)"', head)
+    cwds = [c for c in map(_jstr, re.findall(r'"cwd":"((?:[^"\\]|\\.)*)"', head + "\n" + tail)) if c]
+    cwd = filed_cwd(cwds, path.parent.name)
+    entry = (re.findall(r'"entrypoint":"([^"\\]*)"', tail) or re.findall(r'"entrypoint":"([^"\\]*)"', head) or [""])[-1]
     titles = (re.findall(r'"customTitle":"((?:[^"\\]|\\.)*)"', tail)
               or re.findall(r'"aiTitle":"((?:[^"\\]|\\.)*)"', tail)
               or [t for t in re.findall(r'"role":"user","content":"((?:[^"\\]|\\.)*)"', head) if not t.startswith("<")])
-    title = cwd_s = None
-    if cwd and titles:  # no prompt and no title = hooks-only session, never used
-        title = json.loads(f'"{titles[-1]}"').replace("\n", " ")[:80]
-        cwd_s = json.loads(f'"{cwd.group(1)}"')
-    cache[key] = sig + [title, cwd_s]
-    return title, cwd_s
+    title = _jstr(titles[-1]) if titles and cwd and not entry.startswith("sdk-") else None
+    title = title.replace("\n", " ")[:80] if title else None
+    cache[key] = sig + [title, cwd]
+    return title, cwd
 
 
 def claude_files():
@@ -315,6 +344,7 @@ def save_cache(cache, before):
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
             f.write(json.dumps(cache))
         os.replace(tmp, CACHE)
+    OLD_CACHE.unlink(missing_ok=True)
 
 
 def live_ids(run):
@@ -558,7 +588,9 @@ def do_resume(p):
         raise Fail("that session is already running")
     args = clean_args(tool, p.get("args", []))
     if tool == "claude":
-        found = next((s for s in claude_recent(load_cache()) if s["session_id"] == sid), None)
+        # any transcript on this server, not only the newest ones the lists show (the picker can list older ones)
+        src = transcript(sid)
+        found = dict(zip(("title", "cwd"), claude_meta(src, {}))) if src else None
         argv_ = [*args, "--resume", sid]
     else:
         found = next(({"cwd": r["cwd"], "title": codex_title(r)} for r in codex_rows("AND id = ?", (sid,))), None)
@@ -572,7 +604,7 @@ def do_resume(p):
         cwd = folder(found["cwd"])  # inside home, like new sessions
     else:
         cwd, trust = str(HOME), False  # its folder is gone: run in home, but never mark all of home trusted
-    name = p.get("name") or found["title"]
+    name = p.get("name") or found["title"] or ""
     if not isinstance(name, str) or len(name) > 80:
         raise Fail("invalid name")
     return launch(tool, path, cwd, argv_, name, trust)
@@ -598,7 +630,7 @@ def do_stop(p):
 
 def project_dir(cwd):
     """~/.claude/projects/<cwd with every non-alphanumeric character as "-">, where Claude Code keeps transcripts."""
-    slug = re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    slug = project_slug(cwd)
     if len(slug) > 200:
         raise Fail("folder path is too long to copy a session into")
     return HOME / ".claude" / "projects" / slug
