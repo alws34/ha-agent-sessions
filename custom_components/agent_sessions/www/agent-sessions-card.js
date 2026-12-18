@@ -79,34 +79,37 @@ const STYLE = `
   /* Neumorphic themes (--soft-shadow-*): controls are raised, pressed/selected ones recessed. Others stay flat. */
   button { transition: box-shadow .15s ease, transform .1s ease; }
   button:active { box-shadow: var(--soft-shadow-inset, none) !important; transform: scale(.98); }
-  .t { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 7px; }
+  .t { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 7px; } .t > span:last-child { min-width: 0; }
   .s { font-size: 12px; color: var(--secondary-text-color); }
-  .min { min-width: 0; flex: 1; } .min > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Titles, folders and names wrap in full (rows grow); nothing is cut off with an ellipsis. */
+  .min { min-width: 0; flex: 1; } .min > div { overflow-wrap: anywhere; }
   .nav { display: flex; gap: 8px; } .nb { width: 32px; height: 32px; border-radius: 50%; border: none; cursor: pointer;
     background: var(--soft-surface, rgba(127,127,127,.14)); box-shadow: var(--soft-shadow-small, none);
     color: var(--primary-text-color); font-size: 16px; }
   /* reachable / can't reach */
   .up, .down { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
   .up { background: #22c55e; box-shadow: 0 0 0 3px #22c55e2e; } .down { background: #ef4444; box-shadow: 0 0 0 3px #ef44442e; }
-  /* padding so the scroll box doesn't clip the chips' shadows */
-  .chips { display: flex; gap: 8px; margin: 6px -8px 0; padding: 6px 8px 8px; overflow-x: auto; scrollbar-width: none; }
-  .chip { padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; border: none;
+  /* the chips wrap onto more lines instead of scrolling, so every server's chip is whole */
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip { padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; border: none; max-width: 100%;
+    text-align: left; overflow-wrap: anywhere; box-sizing: border-box;
     background: var(--soft-surface, rgba(127,127,127,.14)); box-shadow: var(--soft-shadow-small, none);
     color: var(--secondary-text-color); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
   .chip.on { background: var(--soft-surface, #d9775726); box-shadow: var(--soft-shadow-inset, none); color: #d97757; }
   .btn { display: block; width: 100%; margin-top: 12px; padding: 10px 0; border: none; border-radius: 999px; cursor: pointer;
     font: 600 13px var(--paper-font-body1_-_font-family, inherit); background: #5b7cfa22; color: #5b7cfa;
     box-shadow: var(--soft-shadow-small, none); }
-  .row { display: flex; align-items: center; gap: 10px; height: 58px; padding: 0 12px; margin-top: 12px; border-radius: 16px;
+  .row { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 10px 12px; margin-top: 12px; border-radius: 16px;
     background: var(--soft-surface, var(--secondary-background-color, rgba(127,127,127,.08)));
     box-shadow: var(--soft-shadow-small, none); min-width: 0; box-sizing: border-box; }
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-  .a { font-size: 13px; font-weight: 600; } .b { font-size: 11px; color: var(--secondary-text-color); }
+  .a { font-size: 13px; font-weight: 600; line-height: 1.35; }
+  .b { font-size: 11px; color: var(--secondary-text-color); line-height: 1.35; margin-top: 2px; }
   .pill { flex: none; padding: 6px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; border: none; cursor: pointer;
     box-shadow: var(--soft-shadow-small, none); }
   .st { flex: none; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; box-shadow: var(--soft-shadow-inset, none); }
   .tool { flex: none; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: rgba(127,127,127,.15);
-    color: var(--secondary-text-color); margin-left: 6px; vertical-align: 1px; }
+    color: var(--secondary-text-color); margin-left: 6px; vertical-align: 1px; white-space: nowrap; }
   .stop { background: #ef444422; color: #ef4444; } .resume { background: #22c55e22; color: #22c55e; }
   .ghost { background: var(--soft-surface, rgba(127,127,127,.14)); color: var(--primary-text-color); }
   .sub { font-size: 12px; font-weight: 700; color: var(--secondary-text-color); margin: 16px 2px 0; text-transform: uppercase;
@@ -225,6 +228,8 @@ class AgentSessionsCard extends HTMLElement {
     this._render();
   }
 
+  // data.config_entry_id (the dialogs set it) wins over the slide shown now: a server added, removed or reordered
+  // while a dialog was open must not send the session to another server.
   async _call(service, data, key) {
     const a = this._last[this._idx].attributes;
     this._busy.add(key);
@@ -250,10 +255,14 @@ class AgentSessionsCard extends HTMLElement {
     else if (act === "more") { this._more = !this._more; this._render(); }
     else if (act === "cancel") { this._confirm = null; this._render(); }
     else if (act === "stop" && a.confirm_stop) { this._confirm = id; this._render(); }
-    else if (act === "stop" || act === "stop-yes") { this._confirm = null; this._call("stop_session", { session: id }, id); }
+    else if (act === "stop" || act === "stop-yes") {
+      this._confirm = null;
+      this._call("stop_session", { config_entry_id: a.config_entry_id, session: id }, id);
+    }
     else if (act === "resume") {
       const tool = el.dataset.tool; // the dialog's starting checklist for resuming this session, nothing else
-      this._call("resume_session", { tool, session_id: id, args: sendArgs(a, tool, startFlags(a, tool), true, true) }, id);
+      this._call("resume_session", { config_entry_id: a.config_entry_id, tool, session_id: id,
+        args: sendArgs(a, tool, startFlags(a, tool), true, true) }, id);
     } else if (act === "new") openDialog(this, a);
     else if (act === "all") openDialog(this, a, { resume: true });
   }
@@ -282,6 +291,7 @@ const DSTYLE = `
     color: var(--secondary-text-color); }
   .tools button.on { background: var(--soft-surface, #d9775726); box-shadow: var(--soft-shadow-inset, none); color: #d97757; }
   .chk { display: flex; align-items: center; gap: 10px; padding: 7px 2px; font: 12.5px ui-monospace, Menlo, monospace; }
+  .chk > span { min-width: 0; overflow-wrap: anywhere; }
   .chk.dim { opacity: .5; }
   .chk input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; flex: none; margin: 0;
     border-radius: 6px; cursor: pointer; display: grid; place-content: center;
@@ -296,8 +306,9 @@ const DSTYLE = `
   .chk .c.no { color: #d48806; }
   .picked { margin: 2px 0 4px 30px; padding: 10px 12px; border-radius: 12px; display: flex; gap: 10px; align-items: center;
     background: var(--soft-surface, rgba(127,127,127,.1)); box-shadow: var(--soft-shadow-inset, none); }
-  .picked .min { min-width: 0; flex: 1; } .picked .min div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .a { font-size: 13px; font-weight: 600; } .b { font-size: 11px; color: var(--secondary-text-color); }
+  .picked .min { min-width: 0; flex: 1; } .picked .min div { overflow-wrap: anywhere; }
+  .a { font-size: 13px; font-weight: 600; line-height: 1.35; }
+  .b { font-size: 11px; color: var(--secondary-text-color); line-height: 1.35; margin-top: 2px; }
   .link { border: none; background: none; color: #5b7cfa; font-weight: 600; font-size: 12px; cursor: pointer; flex: none; padding: 0; }
   .move { margin: 4px 0 4px 30px; font-size: 11.5px; color: #d48806; }
   .prev { margin-top: 12px; padding: 10px; border-radius: 12px; background: var(--soft-surface, rgba(127,127,127,.12));
@@ -310,13 +321,14 @@ const DSTYLE = `
   .cancel { background: var(--soft-surface, rgba(127,127,127,.14)); color: var(--primary-text-color); }
   .start { background: #5b7cfa22; color: #5b7cfa; }
   .tool { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: rgba(127,127,127,.15);
-    color: var(--secondary-text-color); margin-left: 6px; vertical-align: 1px; }
+    color: var(--secondary-text-color); margin-left: 6px; vertical-align: 1px; white-space: nowrap; }
   .up, .down { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
   .up { background: #22c55e; } .down { background: #ef4444; }
   .fchips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
   .fchips button { padding: 5px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; border: none; cursor: pointer;
     background: var(--soft-surface, rgba(127,127,127,.14)); box-shadow: var(--soft-shadow-small, none);
-    color: var(--secondary-text-color); display: inline-flex; align-items: center; gap: 6px; }
+    color: var(--secondary-text-color); display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+    text-align: left; overflow-wrap: anywhere; }
   .fchips button.on { background: var(--soft-surface, #d9775726); box-shadow: var(--soft-shadow-inset, none); color: #d97757; }
   .fchips button:disabled { opacity: .5; cursor: default; }
   .grp { font: 700 11px sans-serif; text-transform: uppercase; letter-spacing: .06em; color: var(--secondary-text-color);
@@ -325,7 +337,7 @@ const DSTYLE = `
     background: none; width: 100%; text-align: left; color: inherit; font: inherit; box-sizing: border-box; }
   .sess:hover { background: rgba(127,127,127,.1); } .sess.sel { background: #d9775722; box-shadow: inset 0 0 0 1.5px #d97757; }
   .sess:disabled { opacity: .45; cursor: not-allowed; background: none; }
-  .sess .min { min-width: 0; flex: 1; } .sess .min div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess .min { min-width: 0; flex: 1; } .sess .min div { overflow-wrap: anywhere; }
   .badge { flex: none; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 8px; }
   .badge.here { background: #22c55e22; color: #16a34a; } .badge.copy { background: #f59e0b22; color: #d48806; }
   .badge.no { background: rgba(127,127,127,.15); color: var(--secondary-text-color); }
@@ -422,10 +434,11 @@ function openDialog(card, a, opts = {}) {
       const p = state.pick, name = state.name.trim(), folder = state.folder.trim() || "~";
       close();
       if (!p) {
-        card._call("new_session", { tool: state.tool, folder, args: args(), name }, "new");
+        card._call("new_session", { config_entry_id: a.config_entry_id, tool: state.tool, folder, args: args(), name }, "new");
         return;
       }
-      const data = { tool: p.tool, session_id: p.session_id, args: args(), ...(name ? { name } : {}) };
+      const data = { config_entry_id: a.config_entry_id, tool: p.tool, session_id: p.session_id, args: args(),
+        ...(name ? { name } : {}) };
       if (!here()) Object.assign(data, { from_config_entry_id: p.config_entry_id, folder });
       card._call("resume_session", data, p.session_id);
     }
@@ -542,8 +555,9 @@ const ESTYLE = `
   .r { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; margin-top: 8px;
     background: var(--secondary-background-color, rgba(127,127,127,.08)); }
   .r.hid { opacity: .55; }
-  .n { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 7px; }
-  .n small { font-weight: 400; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .n { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center;
+    gap: 2px 7px; overflow-wrap: anywhere; }
+  .n small { font-weight: 400; color: var(--secondary-text-color); min-width: 0; }
   .up, .down { width: 8px; height: 8px; border-radius: 50%; flex: none; } .up { background: #22c55e; } .down { background: #ef4444; }
   button { width: 30px; height: 30px; border-radius: 8px; border: none; cursor: pointer; font-size: 12px;
     background: rgba(127,127,127,.16); color: var(--primary-text-color); }

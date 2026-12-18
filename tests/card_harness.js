@@ -2,13 +2,18 @@
 // answers what it would send. Used by tests/test_flags.py. Reads a JSON list of cases on stdin, prints a JSON list.
 //   {mode: "new" | "resume", tool, attrs, picked, name, edits: [{id, on?, value?}]}  -> the New-session / resume dialog
 //   {mode: "quick", tool, attrs, session_id}                                         -> the Resume button on a row
-// Each answer: {args, command, checked}: the service call's args, the dialog's command line (as a list), and the flags
-// the checklist draws ticked.
+//   {mode: "render", states, admin?}                    -> {html, style}: the card's markup and its stylesheets
+//   {mode: "call", servers, sel, service, data}         -> {data}: what _call sends to the service
+// Each dialog answer: {args, command, checked}: the service call's args, the dialog's command line (as a list), and
+// the flags the checklist draws ticked.
 "use strict";
 const fs = require("fs");
 const vm = require("vm");
 
-class HTMLElement {}
+class HTMLElement {
+  attachShadow() { this.shadowRoot = { innerHTML: "", addEventListener() {} }; return this.shadowRoot; }
+  dispatchEvent() {}
+}
 const sandbox = {
   HTMLElement, console, setTimeout: () => 0,
   customElements: { get: () => undefined, define: () => {} },
@@ -17,7 +22,7 @@ sandbox.window = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], "utf8");
 vm.runInContext(`${src}
-;globalThis.__card = { startFlags, sendArgs, commandLine, ticked, AgentSessionsCard };`, sandbox);
+;globalThis.__card = { startFlags, sendArgs, commandLine, ticked, AgentSessionsCard, STYLE, DSTYLE, ESTYLE };`, sandbox);
 const card = sandbox.__card;
 
 function dialog(c) {
@@ -45,5 +50,26 @@ function quick(c) {
   return { service: sent.service, args: sent.data.args, data: sent.data };
 }
 
+function render(c) {
+  const el = new card.AgentSessionsCard();
+  el.setConfig({});
+  el.hass = { states: c.states, user: { is_admin: c.admin !== false } };
+  return { html: el.shadowRoot.innerHTML, style: [card.STYLE, card.DSTYLE, card.ESTYLE].join("\n") };
+}
+
+async function call(c) {
+  const el = new card.AgentSessionsCard();
+  el.setConfig({});
+  el.attachShadow();
+  el._render = () => {};
+  el._last = c.servers.map((attributes) => ({ attributes }));
+  el._sel = c.sel;
+  let sent = null;
+  el._hass = { callService: async (domain, service, data) => { sent = data; } };
+  await el._call(c.service, c.data, "key");
+  return { data: sent };
+}
+
+const MODES = { quick, render, call, new: dialog, resume: dialog };
 const cases = JSON.parse(fs.readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify(cases.map((c) => (c.mode === "quick" ? quick(c) : dialog(c)))));
+Promise.all(cases.map((c) => MODES[c.mode](c))).then((out) => process.stdout.write(JSON.stringify(out)));
