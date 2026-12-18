@@ -59,7 +59,7 @@ user (`screen -r`) or through the Claude app (`--remote-control`, i.e. whoever h
 - **Non-admin Home Assistant users can read** the sensor's attributes: session titles and folders, the server's host,
   user and home folder, and the server's `allowed-args` lines (they can't start or stop anything). A title can be the
   start of your first prompt, so don't paste secrets as a session's first message. The agent's own title cache
-  (`~/.cache/agent-sessions/titles.json`) is private to the user (0600).
+  (`~/.cache/agent-sessions/sessions.json`) is private to the user (0600).
 - **The first connection is trust on first use.** During setup Home Assistant connects before you have confirmed the
   fingerprint (it shows it to you on the next step). Public-key authentication can't be replayed to the real server,
   but compare the fingerprint before you press Submit. If a server's host key changes legitimately (reinstall),

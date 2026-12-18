@@ -41,8 +41,8 @@ In Home Assistant: 2026.9 or newer, and [HACS](https://hacs.xyz).
 
    ```bash
    sh -c 'f=$(mktemp) || exit 1; if curl -fsSL "$1" -o "$f" && echo "$2  $f" | sha256sum -c --status; then bash …' sh \
-     https://raw.githubusercontent.com/alws34/ha-agent-sessions/v0.2.1/agent/install.sh <installer sha256> \
-     v0.2.1 10.0.0.2 'ssh-ed25519 AAAAC3Nza… home-assistant-agent-sessions' <agent sha256>
+     https://raw.githubusercontent.com/alws34/ha-agent-sessions/v0.2.2/agent/install.sh <installer sha256> \
+     v0.2.2 10.0.0.2 'ssh-ed25519 AAAAC3Nza… home-assistant-agent-sessions' <agent sha256>
    ```
 
    Run it on the server as that user. It downloads the installer from the release tag, checks it against the SHA-256
@@ -137,7 +137,8 @@ These services are admin-only: other Home Assistant users get *Unauthorized*.
 
 Every *n* seconds Home Assistant runs `agent-sessions list` over a kept-open SSH connection. The agent reads local
 state only: `screen -ls`, Claude Code's `~/.claude/sessions/*.json` and transcripts in `~/.claude/projects/`, and
-Codex's `~/.codex/state_*.sqlite`. **It does not contact Anthropic or OpenAI and uses none of your usage.**
+Codex's `~/.codex/state_*.sqlite`. **It does not contact Anthropic or OpenAI and uses none of your usage.** Headless
+runs (`claude -p`, the Agent SDK) are not listed as recent sessions.
 
 New sessions run as `screen -dmS agent-<tool>-<name> bash -lic '<tool> <flags>'`, so they get your normal login
 environment. When the tool exits, its screen closes.
@@ -167,9 +168,9 @@ Found a problem? Report it privately; see [SECURITY.md](SECURITY.md).
 
 ## Update
 
-Update the integration in HACS and restart Home Assistant. When a release needs a newer agent on the servers (0.2.1
+Update the integration in HACS and restart Home Assistant. When a release needs a newer agent on the servers (0.2.2
 does), **Settings → Repairs** shows the install command for each server; run it there as before. It replaces the agent
-and keeps the same key. Until then the card says the agent is out of date, and the new features don't work on that
+and keeps the same key; running sessions keep running (they live in `screen`, not in the agent). Until then the card says the agent is out of date, and the new features don't work on that
 server.
 
 ## Remove a server
