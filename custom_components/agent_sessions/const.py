@@ -2,8 +2,8 @@
 import shlex
 
 DOMAIN = "agent_sessions"
-VERSION = "0.2.2"  # must match manifest.json (tests check); also the git tag the installer is fetched from
-AGENT_VERSION = "6"  # agent/agent-sessions VERSION this release expects; older agents get a Repairs issue
+VERSION = "0.3.0"  # must match manifest.json (tests check); also the git tag the installer is fetched from
+AGENT_VERSION = "7"  # agent/agent-sessions VERSION this release expects; older agents get a Repairs issue
 REPO = "alws34/ha-agent-sessions"
 TOOLS = ("claude", "codex")
 TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex CLI"}
@@ -46,6 +46,7 @@ CONF_TOOLS = "tools"
 OPT_FOLDERS = "folders"
 OPT_TRUSTED = "trusted_folders"
 OPT_TRUST_ANY = "trust_any"
+DEFAULT_TRUST_ANY = True  # else a new session just waits at "Trust this folder?", which HA can't answer
 OPT_RECENT = "recent"
 OPT_INTERVAL = "scan_interval"
 OPT_CONFIRM_STOP = "confirm_stop"
@@ -78,8 +79,8 @@ def opt_custom(tool):
 # SHA-256 of agent/install.sh and agent/agent-sessions at this release's tag (tests check them against the files). The
 # install command refuses anything else, so a server only ever runs the agent this release of the integration expects,
 # even if the tag on GitHub were moved.
-INSTALLER_SHA256 = "b731f6f9604a99dee8e7c267d01980a2a98719caaa114fc730b3dd2e8fdf50cc"
-AGENT_SHA256 = "7d355368a6d25a56f20ee57bed9f5e5027b1752e8dfb978c9b522deae2b0fd96"
+INSTALLER_SHA256 = "1b211564566194763dcf7db2737fd98c4d6f233fb3b340387fb8f7b114d273eb"
+AGENT_SHA256 = "677519385273420431c34415ff2fb1253779a7a4199f64f8bcf164e1d951b0cc"
 
 # Downloads install.sh to a temporary file, checks it, then runs it (a cut-off download or a changed file never runs).
 # Plain POSIX sh with everything passed as arguments, so it pastes the same into bash, zsh or fish.

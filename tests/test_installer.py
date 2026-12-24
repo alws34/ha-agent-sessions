@@ -45,8 +45,25 @@ def run(tmp_path):
         words = shlex.split(const.install_command(ip, KEY))
         words[4], words[5], words[-1] = url or INSTALLER.as_uri(), installer_sha, agent_sha
         return subprocess.run(words, env=env, capture_output=True, text=True, timeout=60, check=False)
-    go.home = home
+    go.home, go.bin, go.env = home, bin_, env
     return go
+
+
+def test_needs_herdr_or_screen(run):
+    (run.bin / "screen").unlink()
+    for tool in ("bash", "sh", "python3", "curl", "mktemp", "sha256sum", "cut", "grep", "head", "install", "mkdir",
+                 "chmod", "touch", "mv", "rm", "whoami", "ssh-keygen", "env", "cat"):
+        if path := shutil.which(tool, path="/usr/bin:/bin"):
+            (run.bin / tool).symlink_to(path)
+    run.env["PATH"] = str(run.bin)  # a PATH without the system's screen
+    res = run()
+    assert res.returncode != 0 and "Herdr" in res.stderr
+    hc = run.home / ".local" / "bin" / "hc"
+    hc.parent.mkdir(parents=True)
+    hc.write_text("#!/bin/sh\n")
+    hc.chmod(0o755)
+    res = run()
+    assert res.returncode == 0, res.stderr
 
 
 def test_installs_the_agent_and_one_restricted_key_line(run):

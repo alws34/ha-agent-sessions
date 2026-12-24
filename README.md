@@ -10,8 +10,10 @@
 Start, stop and resume **Claude Code** and **Codex CLI** sessions on your servers from Home Assistant.
 
 - One integration entry per server; add as many servers as you like.
-- Sessions run in GNU `screen` on the server, so they keep running when you close the dashboard, and you can attach to
-  them over SSH (`screen -r`) or continue them in the Claude app (`--remote-control`).
+- Sessions run in Herdr when the server has herdr-core (`hc`), so they show in the Herdr app
+  (one space per folder), or else in GNU `screen`. Either way they keep running when you close the dashboard, and you
+  can attach to them (`hc attach`, `screen -r`) or continue them in the Claude app (`--remote-control`).
+- Claude Code and Codex sessions already running in Herdr terminals or screens are listed too, and can be stopped.
 - A bundled dashboard card: one slide per server, running sessions with **Stop**, recent sessions with **Resume**, and
   **New session** with a checklist of command-line flags (defaults per server).
 - **Move a session between servers**: pick a Claude Code session from any server and continue it on another one.
@@ -21,7 +23,7 @@ Start, stop and resume **Claude Code** and **Codex CLI** sessions on your server
 
 On each server:
 
-- Linux with `python3` (3.9+), GNU `screen` and an SSH server.
+- Linux with `python3` (3.9+), an SSH server, and herdr-core (`hc`) or GNU `screen`.
 - `claude` (Claude Code) and/or `codex` (Codex CLI), installed and logged in for the user that will run the sessions.
 
 In Home Assistant: 2026.9 or newer, and [HACS](https://hacs.xyz).
@@ -41,8 +43,8 @@ In Home Assistant: 2026.9 or newer, and [HACS](https://hacs.xyz).
 
    ```bash
    sh -c 'f=$(mktemp) || exit 1; if curl -fsSL "$1" -o "$f" && echo "$2  $f" | sha256sum -c --status; then bash …' sh \
-     https://raw.githubusercontent.com/alws34/ha-agent-sessions/v0.2.2/agent/install.sh <installer sha256> \
-     v0.2.2 10.0.0.2 'ssh-ed25519 AAAAC3Nza… home-assistant-agent-sessions' <agent sha256>
+     https://raw.githubusercontent.com/alws34/ha-agent-sessions/v0.3.0/agent/install.sh <installer sha256> \
+     v0.3.0 10.0.0.2 'ssh-ed25519 AAAAC3Nza… home-assistant-agent-sessions' <agent sha256>
    ```
 
    Run it on the server as that user. It downloads the installer from the release tag, checks it against the SHA-256
@@ -80,10 +82,10 @@ The older `entities:` list still works: exactly those servers, in that order.
   phone), so it opens on it again after you change views or reopen the app.
 - A **green dot** next to a server's name means Home Assistant reached it on the last check; **red** means it couldn't
   (the reason is shown on its slide).
-- **■ Stop** asks first (can be turned off per server), then closes the session's screen.
-- **▶ Resume** starts the session again in a new screen, in the folder it ran in, with exactly the flags the resume
+- **■ Stop** asks first (can be turned off per server), then closes the session's Herdr terminal or screen.
+- **▶ Resume** starts the session again in a new Herdr terminal or screen, in the folder it ran in, with exactly the flags the resume
   dialog would start with: that server's defaults from its options.
-  Sessions that are already open (in a screen, a terminal or the desktop app) are not offered, and the agent refuses
+  Sessions that are already open (in Herdr, a screen, a terminal or the desktop app) are not offered, and the agent refuses
   to resume them twice.
 - **+ New session** opens the checklist: tool (if the server has both), folder (favorites or any path), optional
   name, and the flags. The bottom of the dialog shows the exact command the server runs; the session gets what the
@@ -109,7 +111,7 @@ The older `entities:` list still works: exactly those servers, in that order.
 | Custom flags | Per tool, one per line (e.g. `--chrome`). Start a line with `*` to tick it by default (then **Resume** uses it too). The server must allow each one too (see [Security](#security)) |
 | Favorite folders | Offered in **New session** |
 | Trusted folders | One per line, subfolders included. The tools won't ask "Do you trust this folder?" there. Written on the server when you save |
-| Also trust any other folder I start a session in | Marks each new session's folder as trusted |
+| Also trust any other folder I start a session in | Marks the folder of each session you start or resume as trusted (never `~` itself: that would trust everything in it; list it above if you want that), so it doesn't stop at "Trust this folder?". On by default; turn it off if that user's home holds code you haven't read |
 | Recent sessions to show | How many past sessions the server reports |
 | Check the server for changes every | Poll interval (seconds) |
 | Ask before stopping a session | Inline confirmation on **Stop** |
@@ -131,17 +133,21 @@ These services are admin-only: other Home Assistant users get *Unauthorized*.
 - `agent_sessions.resume_session`: `config_entry_id`, `tool`, `session_id`, `args`, optional `folder`, `name`, and
   `from_config_entry_id` (copy a Claude Code session from that server first)
 - `agent_sessions.list_sessions`: resumable sessions on every server (returns a response; the card's picker uses it)
-- `agent_sessions.stop_session`: `config_entry_id`, `session` (the screen ID, `pid.name`)
+- `agent_sessions.stop_session`: `config_entry_id`, `session` (the `id` in the sensor's `running` list: `hc:<terminal>` or a
+  screen's `pid.name`)
 
 ## How it works
 
 Every *n* seconds Home Assistant runs `agent-sessions list` over a kept-open SSH connection. The agent reads local
-state only: `screen -ls`, Claude Code's `~/.claude/sessions/*.json` and transcripts in `~/.claude/projects/`, and
+state only: `hc ls`, `screen -ls`, Claude Code's `~/.claude/sessions/*.json` and transcripts in `~/.claude/projects/`, and
 Codex's `~/.codex/state_*.sqlite`. **It does not contact Anthropic or OpenAI and uses none of your usage.** Headless
 runs (`claude -p`, the Agent SDK) are not listed as recent sessions.
 
-New sessions run as `screen -dmS agent-<tool>-<name> bash -lic '<tool> <flags>'`, so they get your normal login
-environment. When the tool exits, its screen closes.
+New sessions run `bash -lic '<tool> <flags>'`, so they get your normal login environment: in a Herdr terminal named
+`agent-<tool>-<name>` when the server has herdr-core, else in a `screen` of that name. When the tool exits, the terminal
+or screen closes.
+
+A Herdr session that asks something (a permission, or whether to trust the folder) shows as **waiting**.
 
 Moving a session: Home Assistant asks the source server's agent for the transcript (`export`, gzipped), passes it to
 the target server's agent on stdin (`import`), which writes it to `~/.claude/projects/<folder>/<id>.jsonl`, and then
@@ -168,9 +174,9 @@ Found a problem? Report it privately; see [SECURITY.md](SECURITY.md).
 
 ## Update
 
-Update the integration in HACS and restart Home Assistant. When a release needs a newer agent on the servers (0.2.2
+Update the integration in HACS and restart Home Assistant. When a release needs a newer agent on the servers (0.3.0
 does), **Settings → Repairs** shows the install command for each server; run it there as before. It replaces the agent
-and keeps the same key; running sessions keep running (they live in `screen`, not in the agent). Until then the card says the agent is out of date, and the new features don't work on that
+and keeps the same key; running sessions keep running (they live in Herdr or `screen`, not in the agent). Until then the card says the agent is out of date, and the new features don't work on that
 server.
 
 ## Remove a server

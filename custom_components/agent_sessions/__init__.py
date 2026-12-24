@@ -25,6 +25,7 @@ from .const import (
     CONF_PRIVATE_KEY,
     CONF_TOOLS,
     DEFAULT_FLAGS,
+    DEFAULT_TRUST_ANY,
     DEFAULT_VALUES,
     DOMAIN,
     EFFORTS,
@@ -148,7 +149,7 @@ async def async_setup(hass: HomeAssistant, config):
     async def run(c: ServiceCall, verb, payload):
         coord = coordinator(c.data["config_entry_id"])
         if verb in ("new", "resume"):
-            payload["trust"] = coord.config_entry.options.get(OPT_TRUST_ANY, False)
+            payload["trust"] = coord.config_entry.options.get(OPT_TRUST_ANY, DEFAULT_TRUST_ANY)
         res = await call(coord, verb, payload)
         await coord.async_request_refresh()
         return res

@@ -35,6 +35,14 @@ def sensor(hass):
     return hass.states.get("sensor.workstation_sessions")
 
 
+async def test_trust_can_be_turned_off(hass):
+    call = AsyncMock(return_value=LIST)
+    entry = await setup(hass, call, {"trust_any": False})
+    await hass.services.async_call(DOMAIN, "new_session", {"config_entry_id": entry.entry_id, "tool": "claude"},
+                                   blocking=True)
+    call.assert_any_call("new", {"tool": "claude", "cwd": "~", "args": [], "name": "", "trust": False})
+
+
 async def test_sensor_and_services(hass, hass_read_only_user):
     call = AsyncMock(return_value=LIST)
     entry = await setup(hass, call, {"trust_any": True, "trusted_folders": "~/code\n\n~/scratch"})
@@ -129,7 +137,7 @@ async def test_move_a_session_between_servers(hass):
     src_call.assert_any_call("export", {"tool": "claude", "session_id": sid})
     dst_call.assert_any_call("import", {"tool": "claude", "session_id": sid, "cwd": "~/code/x"}, "DATA")
     dst_call.assert_any_call("resume", {"tool": "claude", "session_id": sid, "args": ["--fork-session"],
-                                        "cwd": "~/code/x", "trust": False})
+                                        "cwd": "~/code/x", "trust": True})  # on by default
 
     # already copied there before: resume the copy that's there
     dst_call.side_effect = lambda verb, payload=None, stdin=None: (
@@ -138,7 +146,7 @@ async def test_move_a_session_between_servers(hass):
         "config_entry_id": dst.entry_id, "from_config_entry_id": src.entry_id, "tool": "claude", "session_id": sid,
         "folder": "~/elsewhere"}, blocking=True)
     dst_call.assert_any_call("resume", {"tool": "claude", "session_id": sid, "args": [], "cwd": "~/elsewhere",
-                                        "trust": False})
+                                        "trust": True})
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, "resume_session", {

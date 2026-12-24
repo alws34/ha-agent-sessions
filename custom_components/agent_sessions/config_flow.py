@@ -18,6 +18,7 @@ from .const import (
     CONF_PRIVATE_KEY,
     CONF_TOOLS,
     DEFAULT_FLAGS,
+    DEFAULT_TRUST_ANY,
     DOMAIN,
     EFFORTS,
     ENTRY_MINOR_VERSION,
@@ -130,7 +131,9 @@ class AgentSessionsFlow(ConfigFlow, domain=DOMAIN):
                                            options={OPT_DEFAULT_TOOL: tools[0]})
         found = ", ".join(f"{TOOL_NAMES[t]} {version(self._info['tools'][t].get('version'))}".strip() for t in tools)
         return self.async_show_form(step_id="confirm", description_placeholders={
-            "fingerprint": self._data["fingerprint"], "tools": found, "screen": self._info.get("screen") or "?"})
+            "fingerprint": self._data["fingerprint"], "tools": found,
+            # what sessions will run in: Herdr when the server has it, else screen
+            "runner": f"Herdr, {self._info['herdr']}" if self._info.get("herdr") else self._info.get("screen") or "?"})
 
     @staticmethod
     @callback
@@ -160,7 +163,7 @@ def options_schema(tools, o):
     fields.update({
         vol.Optional(OPT_FOLDERS, default=o.get(OPT_FOLDERS, "~")): MULTILINE,
         vol.Optional(OPT_TRUSTED, default=o.get(OPT_TRUSTED, "")): MULTILINE,
-        vol.Required(OPT_TRUST_ANY, default=o.get(OPT_TRUST_ANY, False)): sel.BooleanSelector(),
+        vol.Required(OPT_TRUST_ANY, default=o.get(OPT_TRUST_ANY, DEFAULT_TRUST_ANY)): sel.BooleanSelector(),
         vol.Required(OPT_RECENT, default=o.get(OPT_RECENT, 10)): sel.NumberSelector(
             sel.NumberSelectorConfig(min=0, max=50, mode=sel.NumberSelectorMode.BOX)),
         vol.Required(OPT_INTERVAL, default=o.get(OPT_INTERVAL, 10)): sel.NumberSelector(

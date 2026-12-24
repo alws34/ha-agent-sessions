@@ -48,7 +48,7 @@ const commandLine = (tool, args, { resume = false, sid = null, name = "" } = {})
 };
 const shellWords = (parts) => parts.map((x) => (/[\s'"]/.test(x) || x === "" ? `'${x.replace(/'/g, "'\\''")}'` : x)).join(" ");
 const label = (f) => (f.fmt ? f.args.join(" ") + (f.fmt === "{}" ? "" : " " + f.fmt.replace("={}", "")) : f.args.join(" "));
-const COLORS = { working: "#f59e0b", idle: "#22c55e", starting: "#9ca3af" };
+const COLORS = { working: "#f59e0b", idle: "#22c55e", starting: "#9ca3af", waiting: "#3b82f6" };
 const store = (v) => { try { return v === undefined ? localStorage.getItem(SAVED) : localStorage.setItem(SAVED, v); } catch { return null; } };
 const notify = (el, err) => el.dispatchEvent(new CustomEvent("hass-notification",
   { detail: { message: err?.message || String(err) }, bubbles: true, composed: true }));
@@ -185,13 +185,15 @@ class AgentSessionsCard extends HTMLElement {
       const c = COLORS[r.status] || COLORS.starting, busy = this._busy.has(r.id) ? " busy" : "";
       if (this._confirm === r.id) {
         return `<div class="row"><div class="min"><div class="a">Stop “${esc(r.title || r.name)}”?</div>
-          <div class="b">${r.name?.startsWith("agent-") ? "Its screen will be closed." : "The tool stops; your screen stays."}</div></div>
+          <div class="b">${r.name?.startsWith("agent-")
+            ? (r.runner === "herdr" ? "Its Herdr terminal will be closed." : "Its screen will be closed.")
+            : (r.runner === "herdr" ? "The tool stops; your Herdr terminal stays." : "The tool stops; your screen stays.")}</div></div>
           <button class="pill ghost" data-act="cancel">Cancel</button>
           <button class="pill stop" data-act="stop-yes" data-id="${esc(r.id)}">Stop</button></div>`;
       }
       return `<div class="row${busy}"><span class="dot" style="background:${c}"></span>
         <div class="min"><div class="a">${esc(r.title || "New session")}${toolTag(r.tool)}</div>
-        <div class="b">${esc(r.name)} · ${esc(short(r.cwd, home))}${r.started ? " · " + ago(r.started).replace(" ago", "") : ""}</div></div>
+        <div class="b">${r.runner === "herdr" ? "Herdr · " : ""}${esc(r.name)} · ${esc(short(r.cwd, home))}${r.started ? " · " + ago(r.started).replace(" ago", "") : ""}</div></div>
         <span class="st" style="background:${c}26;color:${c}">${esc(r.status)}</span>
         ${admin ? `<button class="pill stop" data-act="stop" data-id="${esc(r.id)}">■ Stop</button>` : ""}</div>`;
     }).join("");
@@ -389,7 +391,7 @@ function openDialog(card, a, opts = {}) {
       <input type="text" id="folder" list="favs" value="${esc(folderVal)}" autocomplete="off" ${p && local ? "disabled" : ""}>
       <datalist id="favs">${a.folders.map((f) => `<option value="${esc(f)}">`).join("")}</datalist>
       <div class="s" style="margin-top:4px">${p ? (local ? "The folder the session ran in" : `Folder on ${esc(a.server)}, inside ${esc(a.user)}'s home`) : "Favorites from settings · or type any path"}</div>
-      <label class="l" for="name">Name (optional)${state.tool === "codex" ? " · names the screen only" : ""}</label>
+      <label class="l" for="name">Name (optional)${state.tool === "codex" ? " · names the terminal only" : ""}</label>
       <input type="text" id="name" value="${esc(state.name)}" placeholder="${p ? esc(p.title) : "e.g. bugfix-login"}">
       <label class="l">Flags · defaults from settings</label>
       <label class="chk"><input type="checkbox" data-resume ${state.resume ? "checked" : ""}><span>${resumeLabel}</span>

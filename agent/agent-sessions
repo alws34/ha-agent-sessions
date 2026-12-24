@@ -3,8 +3,10 @@
 
 Home Assistant runs this over SSH as a forced command (see install.sh), so it is the only thing HA's key can do.
 Protocol: SSH_ORIGINAL_COMMAND is "<verb> [base64(json payload)]"; the reply is one JSON line on stdout.
-Verbs: info, list, sessions, new, resume, stop, trust, export, import. Sessions run in GNU screen; Claude Code and
-Codex CLI are supported. "import" reads its data (base64 of a gzipped transcript) from stdin, not the command line.
+Verbs: info, list, sessions, new, resume, stop, trust, export, import. Sessions run in Herdr (herdr-core, `hc`) when it
+is installed, so they show in the Herdr app, else in GNU screen ("runner" in new/resume picks one); Claude Code and
+Codex CLI running in either are listed and can be stopped. "import" reads its data (base64 of a gzipped transcript)
+from stdin, not the command line.
 Standard library only, Python 3.9+.
 
 Security: whoever can call this (HA's key) gets to start Claude/Codex, so the agent only accepts the flags in ALLOWED,
@@ -23,14 +25,16 @@ try:
 except ImportError:
     tomllib = None
 
-VERSION = "6"  # the HA integration warns when a server runs an older agent (const.AGENT_VERSION)
+VERSION = "7"  # the HA integration warns when a server runs an older agent (const.AGENT_VERSION)
 HOME = Path.home()
 CACHE = HOME / ".cache" / "agent-sessions" / "sessions.json"
 OLD_CACHE = CACHE.with_name("titles.json")  # agents before 6 (other meaning): removed on the next save
-PREFIX = "agent-"  # screen names this agent creates
+PREFIX = "agent-"  # screen and Herdr terminal names this agent creates
 TOOLS = ("claude", "codex")
 SESSION_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 SCREEN_ID = re.compile(r"^\d+\.[\w.-]+$")
+HC_ID = re.compile(r"^hc:t[0-9a-z]+$")  # a Herdr terminal: "hc:" + its address
+RUNNERS = ("auto", "herdr", "screen")
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
 EXTRA_ARGS = HOME / ".config" / "agent-sessions" / "allowed-args"
 MODEL = re.compile(r"^[A-Za-z0-9][\w.\[\]-]{0,63}$")
@@ -76,6 +80,39 @@ def version(cmd):
         return (r.stdout or r.stderr).strip().splitlines()[0][:80] if r.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, IndexError):
         return None
+
+
+_HC = []
+
+
+def hc():
+    """Path of herdr-core's `hc`, or None. Checked by its --version, so another program called hc never counts."""
+    if not _HC:
+        path = which("hc")
+        _HC.append(path if path and (version([path, "--version"]) or "").startswith("hc ") else None)
+    return _HC[0]
+
+
+def hc_terminals():
+    """address -> terminal for every live Herdr terminal (`hc ls`)."""
+    if not hc():
+        return {}
+    try:
+        r = subprocess.run([hc(), "ls", "--json"], capture_output=True, text=True, timeout=15)
+        terms = json.loads(r.stdout).get("terminals", []) if r.returncode == 0 else []
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        return {}
+    return {t["address"]: t for t in terms if isinstance(t, dict) and t.get("state") == "live" and t.get("address")}
+
+
+def hc_terminal_of(pid):
+    """The Herdr terminal a process runs in (herdr-core sets HC_TERMINAL_ID), or None."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            env = dict(x.split(b"=", 1) for x in f.read().split(b"\0") if b"=" in x)
+    except OSError:
+        return None
+    return env.get(b"HC_TERMINAL_ID", b"").decode(errors="replace") or None
 
 
 # ---------- processes and screens ----------
@@ -302,8 +339,8 @@ def running(cache=None):
     out = []
     for spid, name in screens():
         tree = descendants(int(spid), kids)
-        item = {"id": f"{spid}.{name}", "name": name, "tool": None, "title": "", "status": "starting",
-                "cwd": "", "started": iso(proc_start(int(spid))), "session_id": None}
+        item = {"id": f"{spid}.{name}", "name": name, "runner": "screen", "tool": None, "title": "",
+                "status": "starting", "cwd": "", "started": iso(proc_start(int(spid))), "session_id": None}
         claude = next((live[p] for p in tree if p in live), None)
         codex = None if claude else next((p for p in tree if os.path.basename((argv(p) or [""])[0]) == "codex"), None)
         if claude:
@@ -323,6 +360,62 @@ def running(cache=None):
                             status="working" if codex_busy(row["id"]) else "idle")
         elif not name.startswith(PREFIX):
             continue  # someone's unrelated screen
+        out.append(item)
+    return out + herdr_running(live, titles, cache, kids, {r.get("pid") for r in out})
+
+
+def herdr_running(live, titles, cache, kids, taken):
+    """Claude/Codex in Herdr terminals (any, like screens), plus this agent's own terminals that are still starting."""
+    terms = hc_terminals()
+    if not terms:
+        return []
+    found = {}  # address -> ("claude", session json) or ("codex", pid)
+    for pid, d in live.items():
+        a = hc_terminal_of(pid) if pid not in taken else None
+        if a in terms:
+            found.setdefault(a, ("claude", d))
+    for q in sorted(int(p) for p in os.listdir("/proc") if p.isdigit()):
+        words = argv(q)
+        tool = os.path.basename((words or [""])[0])
+        if tool not in TOOLS or q in taken:
+            continue
+        a = hc_terminal_of(q)
+        if a not in terms or a in found:
+            continue
+        if tool == "codex":
+            found[a] = ("codex", q)
+        elif terms[a].get("agent") == "claude-code":
+            # No session file yet: Claude Code writes it only after its first questions ("Trust this folder?")
+            sid = next((w for f, w in zip(words, words[1:]) if f == "--resume" and SESSION_ID.fullmatch(w)), None)
+            found[a] = ("claude", {"pid": q, "sessionId": sid, "cwd": proc_cwd(q)})
+    out = []
+    for a, t in terms.items():
+        name = t.get("name") or a
+        if a not in found and not name.startswith(PREFIX):
+            continue  # someone's unrelated terminal
+        item = {"id": f"hc:{a}", "name": name, "runner": "herdr", "tool": None, "title": t.get("title") or "",
+                "status": "starting", "cwd": t.get("cwd") or "", "started": None, "session_id": None}
+        kind, x = found.get(a, (None, None))
+        if kind == "claude":
+            sid = x.get("sessionId")
+            if not titles:
+                titles.update({s["session_id"]: s["title"] for s in claude_recent(cache)})
+            item.update(tool="claude", session_id=sid, cwd=x.get("cwd", ""), pid=x.get("pid"),
+                        title=titles.get(sid) or x.get("name") or item["title"] or "New Claude session",
+                        status={"busy": "working", "idle": "idle"}.get(x.get("status"), "idle"))
+            if x.get("startedAt"):
+                item["started"] = iso(x["startedAt"] / 1000)
+            else:
+                item["started"] = iso(proc_start(x["pid"]))
+        elif kind == "codex":
+            row = codex_thread_of(descendants(x, kids))
+            item.update(tool="codex", cwd=proc_cwd(x), title="New Codex session", status="idle", pid=x,
+                        started=iso(proc_start(x)))
+            if row:
+                item.update(session_id=row["id"], title=codex_title(row), cwd=row["cwd"],
+                            status="working" if codex_busy(row["id"]) else "idle")
+        if kind and t.get("status") == "blocked":
+            item["status"] = "waiting"  # Herdr sees it asking something (a permission, whether to trust the folder)
         out.append(item)
     return out
 
@@ -392,7 +485,7 @@ def do_info(_):
         path = which(t)
         tools[t] = {"path": path, "version": version([path, "--version"]) if path else None}
     return {"agent": VERSION, "user": HOME.name, "home": str(HOME), "tools": tools,
-            "screen": version(["screen", "-v"])}
+            "screen": version(["screen", "-v"]), "herdr": version([hc(), "--version"]) if hc() else None}
 
 
 def _atomic_write(path, text):
@@ -521,29 +614,58 @@ def tool_of(p):
     return t, path
 
 
-def launch(tool, path, cwd, args, label, trust):
-    if trust:
+def runner_of(p):
+    r = p.get("runner") or "auto"
+    if r not in RUNNERS:
+        raise Fail("unknown runner")
+    if r == "herdr" and not hc():
+        raise Fail("Herdr (hc) is not installed on this server")
+    return "herdr" if r == "herdr" or (r == "auto" and hc()) else "screen"
+
+
+def launch(tool, path, cwd, args, label, trust, runner="screen"):
+    if trust and cwd != os.path.realpath(HOME):  # never all of home: that would trust every folder in it
         trust_dir(tool, cwd)
     slug = re.sub(r"[^\w-]+", "-", label or datetime.now().strftime("%m%d-%H%M%S")).strip("-")[:40] or "session"
-    taken = {n for _, n in screens()}
-    name = f"{PREFIX}{tool}-{slug}"
-    i = 2
-    while name in taken:
-        name, i = f"{PREFIX}{tool}-{slug}-{i}", i + 1
-    # bash -li gives the session the user's normal environment (PATH, nvm, pyenv). The screen ends when the tool exits.
+    # bash -li gives the session the user's normal environment (PATH, nvm, pyenv). The session ends when the tool exits.
     # Drop HA's request from the session's environment, or running the agent inside a session would replay it. Also
     # drop a parent Claude Code's session markers (CLAUDECODE, CLAUDE_CODE_*): the new session would think it is a child
     # session and stop saving its transcript, and it would inherit the parent's messaging token.
     env = {k: v for k, v in os.environ.items() if k not in ("SSH_ORIGINAL_COMMAND", "CLAUDECODE", "CLAUDE_PID",
                                                             "CLAUDE_EFFORT") and not k.startswith("CLAUDE_CODE_")}
-    subprocess.run(["screen", "-dmS", name, "bash", "-lic", shlex.join([path, *rc_last(args)])], cwd=cwd, check=True,
-                   timeout=15, env=env)
+    command = shlex.join([path, *rc_last(args)])
+    if runner == "herdr":
+        return launch_herdr(tool, cwd, slug, command, env)
+    taken = {n for _, n in screens()}
+    name = f"{PREFIX}{tool}-{slug}"
+    i = 2
+    while name in taken:
+        name, i = f"{PREFIX}{tool}-{slug}-{i}", i + 1
+    subprocess.run(["screen", "-dmS", name, "bash", "-lic", command], cwd=cwd, check=True, timeout=15, env=env)
     for _ in range(20):
         sid = next((f"{s}.{n}" for s, n in screens() if n == name), None)
         if sid:
             return {"ok": True, "id": sid}
         time.sleep(0.1)
     raise Fail("screen did not start")
+
+
+def launch_herdr(tool, cwd, slug, command, env):
+    """A Herdr terminal, labelled so the Herdr app shows it: one space per folder, one tab per session."""
+    taken = {t.get("name") for t in hc_terminals().values()}
+    base = re.sub(r"[^a-z0-9_-]+", "-", f"{PREFIX}{tool}-{slug}".lower()).strip("-")[:32]
+    name, i = base, 2
+    while name in taken:  # hc names: 1-32 of a-z 0-9 - _, unique among live terminals
+        name, i = f"{base[:32 - len(str(i)) - 1]}-{i}", i + 1
+    space = re.sub(r"[^a-z0-9_-]+", "-", os.path.basename(cwd).lower()).strip("-")[:40] or "home"
+    r = subprocess.run([hc(), "run", "--bg", "--no-parent", "--rm", "--json", "--name", name, "--cwd", cwd,
+                        "--label", f"herdr.space=agent-sessions-{space}", "--label", f"herdr.tab={name}",
+                        "--", "bash", "-lic", command], capture_output=True, text=True, timeout=20, env=env)
+    try:
+        address = json.loads(r.stdout)["address"]
+    except (ValueError, KeyError, TypeError):
+        raise Fail(f"Herdr did not start it: {(r.stderr or r.stdout).strip()[:200]}") from None
+    return {"ok": True, "id": f"hc:{address}"}
 
 
 def do_new(p):
@@ -555,7 +677,7 @@ def do_new(p):
         raise Fail("invalid name")
     if name and tool == "claude" and "--name" not in args and "-n" not in args:
         args += ["--name", name]
-    return launch(tool, path, cwd, args, name, bool(p.get("trust")))
+    return launch(tool, path, cwd, args, name, bool(p.get("trust")), runner_of(p))
 
 
 def resuming(sid):
@@ -567,7 +689,8 @@ def resuming(sid):
             if proc_uid(q) != me:
                 continue  # other users can't block our resumes
             a = argv(int(q))
-            if a and os.path.basename(a[0]) in ("screen", "SCREEN", "bash", "claude", "codex", "node"):
+            if a and os.path.basename(a[0]) in ("screen", "SCREEN", "bash", "claude", "codex", "node", "hc",
+                                                "herdr-core"):
                 words = [w for x in a for w in x.split()]  # bash -lic '<one string>' holds the whole command
                 if sid in words and ("--resume" in words or "resume" in words):
                     return True
@@ -584,6 +707,7 @@ def session_id(p):
 def do_resume(p):
     tool, path = tool_of(p)
     sid = session_id(p)
+    runner = runner_of(p)
     if sid in live_ids(running()) or resuming(sid):
         raise Fail("that session is already running")
     args = clean_args(tool, p.get("args", []))
@@ -607,17 +731,24 @@ def do_resume(p):
     name = p.get("name") or found["title"] or ""
     if not isinstance(name, str) or len(name) > 80:
         raise Fail("invalid name")
-    return launch(tool, path, cwd, argv_, name, trust)
+    return launch(tool, path, cwd, argv_, name, trust, runner)
 
 
 def do_stop(p):
     sid = p.get("id")
-    if not isinstance(sid, str) or not SCREEN_ID.fullmatch(sid):
+    if not isinstance(sid, str) or not (SCREEN_ID.fullmatch(sid) or HC_ID.fullmatch(sid)):
         raise Fail("invalid session")
     item = next((r for r in running() if r["id"] == sid), None)  # only what the card lists, never other screens
     if item is None:
         raise Fail("no such session")
-    if item["name"].startswith(PREFIX):
+    if item.get("runner") == "herdr" and item["name"].startswith(PREFIX):
+        for verb in ("kill", "rm"):  # this agent's terminal: end it, then remove it (its Herdr tab closes)
+            subprocess.run([hc(), verb, sid[3:]], capture_output=True, timeout=10)  # the reply stays one JSON line
+    elif item.get("runner") == "herdr":
+        if not item.get("pid"):
+            raise Fail("no such session")
+        os.kill(int(item["pid"]), signal.SIGTERM)  # the user's own terminal: stop the tool only
+    elif item["name"].startswith(PREFIX):
         subprocess.run(["screen", "-S", sid, "-X", "quit"], timeout=10)
     elif item.get("pid"):
         os.kill(int(item["pid"]), signal.SIGTERM)  # the user's own screen: stop the tool, keep their other windows
