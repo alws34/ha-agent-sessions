@@ -3,3 +3,4 @@ asyncssh==2.24.1
 ruff==0.17.6
 home-assistant-frontend==20260930.5
 nodejs-wheel-binaries==24.19.0
+habluetooth==7.1.2

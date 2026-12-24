@@ -26,6 +26,8 @@ Home Assistant version under test, so when it is bumped, set in the same commit:
 
 - `home-assistant-frontend` to what that Home Assistant release pins (`homeassistant/components/frontend/manifest.json`
   at that tag of home-assistant/core);
+- `habluetooth` to what that release pins (`homeassistant/components/bluetooth/manifest.json`); the test harness
+  patches it and newer major versions break every test;
 - `asyncssh` to the version that release ships (`requirements_all.txt`), never below `manifest.json`'s lower bound.
 
 Dependabot only proposes `pytest-homeassistant-custom-component` and `ruff`; `nodejs-wheel-binaries` (Node for the
