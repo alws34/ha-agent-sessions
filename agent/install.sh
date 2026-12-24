@@ -20,7 +20,8 @@ main() {
   [[ -z $SHA || $SHA =~ ^[0-9a-f]{64}$ ]] || fail "bad agent checksum"
 
   command -v python3 >/dev/null || fail "python3 is required"
-  command -v screen >/dev/null || fail "GNU screen is required (e.g. sudo apt install screen)"
+  command -v screen >/dev/null || command -v hc >/dev/null || [ -x "$HOME/.local/bin/hc" ] \
+    || fail "Herdr (herdr-core) or GNU screen is required (e.g. sudo apt install screen)"
   local found="" t
   for t in claude codex; do
     if command -v "$t" >/dev/null || [ -x "$HOME/.local/bin/$t" ]; then found="$found $t"; fi

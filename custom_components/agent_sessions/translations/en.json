@@ -17,11 +17,11 @@
       },
       "authorize": {
         "title": "Authorize Home Assistant on {name}",
-        "description": "Home Assistant made its own SSH key for **{name}**. The key can **only** run the Agent Sessions agent: no shell, no port forwarding, and it only works from **{ha_address}**.\n\n1. Open a terminal on **{host}** as **{user}**.\n2. Paste this and press Enter:\n\n```\n{command}\n```\n\nIt installs the agent to `~/.local/bin/agent-sessions` and adds the key to `~/.ssh/authorized_keys`. Nothing else. [View the script]({script_url}) before running it.\n\n3. It needs `python3`, `screen`, and `claude` and/or `codex` on that server. The installer checks and tells you what is missing.\n4. Press **Submit**. Home Assistant connects and shows the server's fingerprint."
+        "description": "Home Assistant made its own SSH key for **{name}**. The key can **only** run the Agent Sessions agent: no shell, no port forwarding, and it only works from **{ha_address}**.\n\n1. Open a terminal on **{host}** as **{user}**.\n2. Paste this and press Enter:\n\n```\n{command}\n```\n\nIt installs the agent to `~/.local/bin/agent-sessions` and adds the key to `~/.ssh/authorized_keys`. Nothing else. [View the script]({script_url}) before running it.\n\n3. It needs `python3`, Herdr or `screen`, and `claude` and/or `codex` on that server. The installer checks and tells you what is missing.\n4. Press **Submit**. Home Assistant connects and shows the server's fingerprint."
       },
       "confirm": {
         "title": "Confirm server identity",
-        "description": "Connected. Found: **{tools}** ({screen}).\n\nHost key fingerprint:\n\n`{fingerprint}`\n\nIt should match the ED25519 line the installer printed at the end. You can also check it on the server with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Home Assistant will refuse to connect if it ever changes."
+        "description": "Connected. Found: **{tools}** ({runner}).\n\nHost key fingerprint:\n\n`{fingerprint}`\n\nIt should match the ED25519 line the installer printed at the end. You can also check it on the server with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Home Assistant will refuse to connect if it ever changes."
       }
     },
     "error": {
@@ -50,7 +50,7 @@
           "codex_custom_flags": "Codex CLI: custom flags",
           "folders": "Favorite folders",
           "trusted_folders": "Trusted folders",
-          "trust_any": "Also trust any other folder I start a session in",
+          "trust_any": "Also trust any other folder I start or resume a session in",
           "recent": "Recent sessions to show",
           "scan_interval": "Check the server for changes every",
           "confirm_stop": "Ask before stopping a session",
@@ -118,7 +118,7 @@
   "services": {
     "new_session": {
       "name": "New session",
-      "description": "Start a Claude Code or Codex CLI session in a screen on a server.",
+      "description": "Start a Claude Code or Codex CLI session on a server, in Herdr if it has it, else in a screen.",
       "fields": {
         "config_entry_id": {
           "name": "Server",
@@ -144,7 +144,7 @@
     },
     "resume_session": {
       "name": "Resume session",
-      "description": "Resume a past session in a new screen.",
+      "description": "Resume a past session in a new Herdr terminal or screen.",
       "fields": {
         "config_entry_id": {
           "name": "Server",
@@ -168,7 +168,7 @@
         },
         "name": {
           "name": "Name",
-          "description": "Optional screen name. Defaults to the session's title."
+          "description": "Optional name. Defaults to the session's title."
         },
         "from_config_entry_id": {
           "name": "From server",
@@ -178,7 +178,7 @@
     },
     "stop_session": {
       "name": "Stop session",
-      "description": "Stop a running session and close its screen.",
+      "description": "Stop a running session and close its Herdr terminal or screen.",
       "fields": {
         "config_entry_id": {
           "name": "Server",
@@ -186,7 +186,7 @@
         },
         "session": {
           "name": "Session",
-          "description": "The session's screen ID (pid.name)."
+          "description": "The session's ID from the sensor's running list: like hc:t7 for Herdr, pid.name for a screen."
         }
       }
     },

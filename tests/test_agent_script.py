@@ -20,6 +20,7 @@ def agent(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_loader("agent_sessions_script", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
+    mod._HC.append(None)  # no Herdr unless a test sets one
     yield mod
     sys.modules.pop("agent_sessions_script", None)
 
@@ -246,7 +247,7 @@ def test_resume_folder_override_and_no_trust_of_home(agent, tmp_path, monkeypatc
     monkeypatch.setattr(agent, "launch", lambda *a: seen.append(a) or {"ok": True})
     agent.main("resume " + b64({"tool": "claude", "session_id": SID, "trust": True,
                                 "args": ["--remote-control", "--fork-session"]}))
-    _tool, _path, cwd, argv_, name, trust = seen[-1]
+    _tool, _path, cwd, argv_, name, trust, _runner = seen[-1]
     assert cwd == str(tmp_path) and trust is False  # folder gone: home, but home is never trusted wholesale
     assert argv_ == ["--remote-control", "--fork-session", "--resume", SID] and name == "Fix login bug"
     (tmp_path / "code").mkdir()
@@ -417,3 +418,90 @@ def test_old_title_cache_is_removed(agent, tmp_path):
     agent.OLD_CACHE.write_text('{"x": [1, 2, "first prompt", "/code"]}')
     agent.save_cache({}, {})
     assert not agent.OLD_CACHE.exists()
+
+
+def herdr(agent, monkeypatch, terms, live=None, where=None):
+    """A server with herdr-core: these live terminals, these running Claudes (pid -> session) in these terminals."""
+    agent._HC[:] = ["/usr/bin/hc"]
+    monkeypatch.setattr(agent, "screens", list)
+    monkeypatch.setattr(agent, "children_map", dict)
+    monkeypatch.setattr(agent, "claude_live", lambda: dict(live or {}))
+    monkeypatch.setattr(agent, "hc_terminals", lambda: dict(terms))
+    monkeypatch.setattr(agent, "hc_terminal_of", lambda pid: (where or {}).get(pid))
+
+
+def test_herdr_terminals_are_listed_and_stopped(agent, monkeypatch, tmp_path):
+    herdr(agent, monkeypatch, {
+        "t8": {"address": "t8", "name": "cc-0472a13e", "cwd": "/home/u/x"},  # a Claude someone started in Herdr
+        "t9": {"address": "t9", "name": "agent-claude-y", "cwd": "/home/u/y"},  # ours, still starting
+        "t3": {"address": "t3", "name": "shell", "cwd": "/home/u"}},  # unrelated
+        live={111: {"pid": 111, "sessionId": SID, "cwd": "/home/u/x", "status": "busy"}}, where={111: "t8"})
+    run = {r["id"]: r for r in agent.main("list " + b64({}))["running"]}
+    assert set(run) == {"hc:t8", "hc:t9"}
+    assert run["hc:t8"]["session_id"] == SID and run["hc:t8"]["status"] == "working"
+    assert run["hc:t8"]["runner"] == "herdr" and run["hc:t9"]["status"] == "starting"
+    killed, calls = [], []
+    monkeypatch.setattr(agent.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    assert agent.main("stop " + b64({"id": "hc:t3"})) == {"error": "no such session"}
+    assert agent.main("stop " + b64({"id": "hc:t9"})) == {"ok": True}
+    assert calls == [["/usr/bin/hc", "kill", "t9"], ["/usr/bin/hc", "rm", "t9"]]
+    assert agent.main("stop " + b64({"id": "hc:t8"})) == {"ok": True}
+    assert killed == [(111, agent.signal.SIGTERM)]
+    assert agent.main("stop " + b64({"id": "hc:t8; rm -rf ~"})) == {"error": "invalid session"}
+
+
+def test_a_claude_waiting_at_its_first_question_is_listed(agent, monkeypatch):
+    """At "Trust this folder?" Claude Code has no session file yet: it is found by its process instead."""
+    pid = agent.os.getpid()
+    herdr(agent, monkeypatch, {
+        "t5": {"address": "t5", "name": "cc-x", "agent": "claude-code", "status": "blocked", "cwd": "/home/u/x"},
+        "t6": {"address": "t6", "name": "shell", "agent": "bash"}}, where={pid: "t5", pid + 1: "t6"})
+    monkeypatch.setattr(agent.os, "listdir", lambda p: ["self", str(pid), str(pid + 1)])
+    monkeypatch.setattr(agent, "argv", lambda q: ["/usr/bin/claude", "--resume", SID, "--remote-control", "x"])
+    [r] = agent.running({})  # t6 runs a claude too, but Herdr doesn't see it as a session (a script's `claude -p`)
+    assert (r["id"], r["tool"], r["status"], r["session_id"], r["pid"]) == ("hc:t5", "claude", "waiting", SID, pid)
+    assert r["started"]
+
+
+def test_new_sessions_run_in_herdr_when_it_is_there(agent, monkeypatch, tmp_path):
+    herdr(agent, monkeypatch, {"t2": {"address": "t2", "name": "agent-claude-fix-it", "cwd": str(tmp_path)}})
+    monkeypatch.setattr(agent, "which", lambda t: "/usr/bin/" + t)
+    (tmp_path / "My App").mkdir()
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return agent.subprocess.CompletedProcess(cmd, 0, stdout='{"address":"t12"}', stderr="")
+    monkeypatch.setattr(agent.subprocess, "run", run)
+    r = agent.main("new " + b64({"cwd": "~/My App", "name": "fix it", "args": ["--remote-control"]}))
+    assert r == {"ok": True, "id": "hc:t12"}
+    cmd = calls[-1]
+    assert cmd[:5] == ["/usr/bin/hc", "run", "--bg", "--no-parent", "--rm"]
+    assert cmd[cmd.index("--name") + 1] == "agent-claude-fix-it-2"  # t2 has the name already
+    assert cmd[cmd.index("--cwd") + 1] == str((tmp_path / "My App").resolve())
+    assert "herdr.space=agent-sessions-my-app" in cmd and "herdr.tab=agent-claude-fix-it-2" in cmd
+    assert cmd[-3:-1] == ["bash", "-lic"] and cmd[-1].endswith("--remote-control")
+    calls.clear()
+    monkeypatch.setattr(agent, "screens", lambda: [("1", "agent-claude-x")] if calls else [])
+    assert agent.main("new " + b64({"runner": "screen", "cwd": "~", "name": "x"}))["id"] == "1.agent-claude-x"
+    assert calls[0][:2] == ["screen", "-dmS"]
+    assert agent.main("new " + b64({"runner": "tmux"})) == {"error": "unknown runner"}
+
+
+def test_herdr_runner_needs_herdr(agent, monkeypatch):
+    monkeypatch.setattr(agent, "which", lambda t: "/usr/bin/" + t)
+    assert agent.main("new " + b64({"runner": "herdr"})) == {"error": "Herdr (hc) is not installed on this server"}
+
+
+def test_new_session_trusts_its_folder_but_never_all_of_home(agent, monkeypatch, tmp_path):
+    herdr(agent, monkeypatch, {})
+    monkeypatch.setattr(agent, "which", lambda t: "/usr/bin/" + t)
+    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: agent.subprocess.CompletedProcess(
+        cmd, 0, stdout='{"address":"t1"}', stderr=""))
+    (tmp_path / "code").mkdir()
+    trusted = []
+    monkeypatch.setattr(agent, "trust_dir", lambda tool, d: trusted.append(d))
+    for cwd in ("~", "~/code"):
+        assert agent.main("new " + b64({"cwd": cwd, "trust": True}))["ok"]
+    assert trusted == [str((tmp_path / "code").resolve())]

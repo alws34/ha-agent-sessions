@@ -33,8 +33,9 @@ Home Assistant holds a key that can only run one small agent, and the agent deci
    prompts, `--settings`, `--mcp-config`, `--append-system-prompt` and Codex `-c` overrides other than reasoning
    effort are refused. Folders are resolved (symlinks included) and must be inside home. Stop only acts on sessions
    the agent lists. Session ids must be UUIDs.
-3. **Agent → shell.** The session command is built with `shlex.join` and run as `screen -dmS <sanitised name> bash
-   -lic '<command>'`; tests run hostile names and values through a real `bash -lic` and check they reach the tool
+3. **Agent → shell.** The session command is built with `shlex.join` and run as `bash -lic '<command>'` in a Herdr
+   terminal (`hc run --name <sanitised name>`) or a screen (`screen -dmS <sanitised name>`), started without a shell in
+   between; tests run hostile names and values through a real `bash -lic` and check they reach the tool
    verbatim. HA's request and a parent Claude Code's session variables are removed from the session's environment.
 4. **Server ↔ server (moving a session).** `export` reads only a non-running session's transcript; `import` writes
    only a new transcript (never overwriting, mode 600) for a folder inside home, after checking it is gzip + JSON lines
@@ -51,7 +52,7 @@ Home Assistant holds a key that can only run one small agent, and the agent deci
 |---|---|---|
 | Stolen HA key used from elsewhere | `from=` | An attacker who also takes over HA's address on the LAN |
 | HA compromised (or its key stolen and HA's address spoofed) | Agent allowlist, home-only folders, no prompts | Can start sessions with bypass flags and `--remote-control`, mark any home folder trusted (then project config such as hooks or `.mcp.json` in that folder runs), read titles, and copy transcripts between servers |
-| Command injection through names, folders, values | Allowlist, value patterns, `shlex.join`, sanitised screen names, JSON/TOML written with escaping and validated | None known |
+| Command injection through names, folders, values | Allowlist, value patterns, `shlex.join`, sanitised terminal and screen names, JSON/TOML written with escaping and validated | None known |
 | Path traversal (resume, import, trust) | `realpath` + inside-home check, UUID session ids, slugged project dirs | Symlink races by the same user (not a boundary) |
 | Impostor server | Pinned host key after a fingerprint check at setup | The very first connection is trust on first use |
 | Tampered release or moved tag | Checksums pinned in the integration; tag-triggered release with provenance | A compromised HACS install of the integration itself |

@@ -8,7 +8,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from custom_components.agent_sessions.agent import AuthFailed
 from custom_components.agent_sessions.const import DOMAIN, VERSION
 
-INFO = {"agent": "1", "user": "dev", "home": "/home/dev", "screen": "Screen version 5.0",
+INFO = {"agent": "1", "user": "dev", "home": "/home/dev", "screen": "Screen version 5.0", "herdr": "hc 0.1.21",
         "tools": {"claude": {"path": "/usr/bin/claude", "version": "2.1.0"}, "codex": {"path": None, "version": None}}}
 USER = {"name": "Workstation", "host": "192.0.2.20", "port": 22, "username": "dev", "ha_address": "192.0.2.2"}
 
@@ -44,6 +44,7 @@ async def test_full_flow(hass):
         assert r["errors"] == {"base": "not_authorized"}
         r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
         assert r["step_id"] == "confirm" and r["description_placeholders"]["fingerprint"] == "SHA256:abc"
+        assert r["description_placeholders"]["runner"] == "Herdr, hc 0.1.21"
         r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
     assert r["type"] is FlowResultType.CREATE_ENTRY
     d = r["data"]

@@ -36,13 +36,13 @@ Home Assistant gets an SSH key per server. That key can only do what the card do
 | Agent: nine verbs | `info`, `list`, `sessions`, `new`, `resume`, `stop`, `trust`, `export`, `import`. Payloads are validated, and nothing goes through a shell unquoted. |
 | Agent: flag allowlist | Only the built-in flags, plus exact arguments the server owner lists in `~/.config/agent-sessions/allowed-args`. Prompts, `--settings`, `--mcp-config`, `--append-system-prompt` and Codex `-c` overrides (other than reasoning effort) are refused. |
 | Agent: folders | New sessions, resumed sessions and trusted folders must be inside the user's home (symlinks resolved). |
-| Agent: stop | Only sessions the card lists. The agent's own `agent-*` screens are closed; in one of your own screens only the Claude Code / Codex process is stopped, so its other windows stay. |
+| Agent: stop | Only sessions the card lists. The agent's own `agent-*` screens and Herdr terminals are closed; in one of your own only the Claude Code / Codex process is stopped, so the rest stays. |
 | Agent: moving sessions | `export` reads only `~/.claude/projects/*/<uuid>.jsonl` of a session that isn't running. `import` writes only a new `~/.claude/projects/<folder>/<uuid>.jsonl` (mode 600, never overwriting) for a folder inside home, after checking it is gzip + JSON lines of that session, at most 64 MB unpacked. |
 | Installer | The command Home Assistant shows downloads `install.sh` from the release tag and runs it only if its SHA-256 matches the one this release of the integration carries; `install.sh` installs the agent only if its SHA-256 matches too. A moved tag or a cut-off download never runs. |
 | Integration | The services are admin-only, so other Home Assistant users get *Unauthorized* (and the card hides the buttons). The server's host key is pinned at setup; a changed key is refused. The card only shows this integration's own sensors. |
 
 Home Assistant cannot send a prompt. A session only does work when someone types into it, either over SSH as that
-user (`screen -r`) or through the Claude app (`--remote-control`, i.e. whoever has your Claude account).
+user (`hc attach`, `screen -r`), in the Herdr app, or through the Claude app (`--remote-control`, i.e. whoever has your Claude account).
 
 ## What remains
 
@@ -52,7 +52,9 @@ user (`screen -r`) or through the Claude app (`--remote-control`, i.e. whoever h
 - **Trusting a folder lets the tool load that folder's own configuration.** Claude Code reads project settings
   (`.claude/settings.json`, including hooks) and `.mcp.json`, and Codex reads `.codex/` project config. Starting a
   session in a trusted folder with untrusted content (a cloned repo you haven't read) can run that content's
-  commands. Whoever holds the key can mark any folder in your home as trusted. Keep untrusted code out of that user's
+  commands. By default (since 0.3.0) starting or resuming a session from Home Assistant trusts its folder; turn off
+  *Also trust any other folder* in the server's options if you don't want that. The home folder itself is only trusted
+  if you list it. Whoever holds the key can mark any folder in your home as trusted. Keep untrusted code out of that user's
   home, or use a dedicated user.
 - **Bypass flags.** `--dangerously-skip-permissions` and `--dangerously-bypass-approvals-and-sandbox` let the session
   run any command as that user without asking. Combined with `--remote-control`, your Claude account controls them.
